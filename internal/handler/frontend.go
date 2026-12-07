@@ -29,6 +29,7 @@ func serveFrontend(router *gin.Engine) {
 	router.NoRoute(func(c *gin.Context) {
 		path := c.Request.URL.Path
 		if path == "/api" || strings.HasPrefix(path, "/api/") ||
+			path == "/internal" || strings.HasPrefix(path, "/internal/") ||
 			path == "/ws" || strings.HasPrefix(path, "/ws/") {
 			c.Status(http.StatusNotFound)
 			return

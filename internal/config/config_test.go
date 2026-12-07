@@ -1,10 +1,110 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestLoadUpdateGitHubRepos(t *testing.T) {
+	defaultRepos := []GitHubRepoConfig{
+		{Owner: "CoLinkDev", Repo: "colink-android", Platform: "android"},
+		{Owner: "CoLinkDev", Repo: "colink-desktop", Platform: "windows"},
+		{Owner: "CoLinkDev", Repo: "colink-desktop", Platform: "linux"},
+	}
+
+	tests := []struct {
+		name      string
+		value     *string
+		want      []GitHubRepoConfig
+		wantError bool
+	}{
+		{name: "unset", want: defaultRepos},
+		{name: "empty", value: stringPointer(""), want: defaultRepos},
+		{name: "custom override", value: stringPointer("Example:client:macos"), want: []GitHubRepoConfig{{Owner: "Example", Repo: "client", Platform: "macos"}}},
+		{name: "separators only", value: stringPointer(","), want: []GitHubRepoConfig{}},
+		{name: "invalid entry", value: stringPointer("invalid-entry"), wantError: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.value == nil {
+				if previous, ok := os.LookupEnv("COLINK_UPDATE_GITHUB_REPOS"); ok {
+					t.Cleanup(func() { _ = os.Setenv("COLINK_UPDATE_GITHUB_REPOS", previous) })
+				} else {
+					t.Cleanup(func() { _ = os.Unsetenv("COLINK_UPDATE_GITHUB_REPOS") })
+				}
+				_ = os.Unsetenv("COLINK_UPDATE_GITHUB_REPOS")
+			} else {
+				t.Setenv("COLINK_UPDATE_GITHUB_REPOS", *tt.value)
+			}
+
+			cfg, err := Load()
+			if tt.wantError {
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				if !strings.Contains(err.Error(), "COLINK_UPDATE_GITHUB_REPOS") {
+					t.Fatalf("expected error to mention COLINK_UPDATE_GITHUB_REPOS, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("load config: %v", err)
+			}
+			if len(cfg.Update.GitHub.Repos) != len(tt.want) {
+				t.Fatalf("expected %d repos, got %#v", len(tt.want), cfg.Update.GitHub.Repos)
+			}
+			for index := range tt.want {
+				if cfg.Update.GitHub.Repos[index] != tt.want[index] {
+					t.Fatalf("expected repos %#v, got %#v", tt.want, cfg.Update.GitHub.Repos)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadNoProxy(t *testing.T) {
+	tests := []struct {
+		name  string
+		value *string
+		want  string
+	}{
+		{name: "unset", want: defaultNoProxy},
+		{name: "empty", value: stringPointer(""), want: defaultNoProxy},
+		{name: "custom override", value: stringPointer("localhost,example.internal"), want: "localhost,example.internal"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.value == nil {
+				if previous, ok := os.LookupEnv("COLINK_NO_PROXY"); ok {
+					t.Cleanup(func() { _ = os.Setenv("COLINK_NO_PROXY", previous) })
+				} else {
+					t.Cleanup(func() { _ = os.Unsetenv("COLINK_NO_PROXY") })
+				}
+				_ = os.Unsetenv("COLINK_NO_PROXY")
+			} else {
+				t.Setenv("COLINK_NO_PROXY", *tt.value)
+			}
+
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("load config: %v", err)
+			}
+			if cfg.Update.Proxy.NoProxy != tt.want {
+				t.Fatalf("expected no-proxy value %q, got %q", tt.want, cfg.Update.Proxy.NoProxy)
+			}
+		})
+	}
+}
+
+func stringPointer(value string) *string {
+	return &value
+}
 
 func TestLoadDeviceLimit(t *testing.T) {
 	tests := []struct {
@@ -94,6 +194,11 @@ func TestLoadRejectsInvalidTypedConfiguration(t *testing.T) {
 		{key: "COLINK_WS_MAX_MESSAGE_BYTES", value: "huge"},
 		{key: "COLINK_UPDATE_CHECK_INTERVAL", value: "0s"},
 		{key: "COLINK_NOTES_ATTACHMENT_RETENTION", value: "167h59m59s"},
+		{key: "COLINK_TUNNEL_ENABLED", value: "sometimes"},
+		{key: "COLINK_TUNNEL_MAX_BYTES", value: "-1"},
+		{key: "COLINK_TUNNEL_PAIRING_TIMEOUT", value: "0s"},
+		{key: "COLINK_NODE_MAX_TUNNELS", value: "0"},
+		{key: "COLINK_NODE_LOCATION", value: "91,0"},
 	}
 
 	for _, tt := range tests {
@@ -133,5 +238,80 @@ func TestLoadKeepsCurrentAccessTTLDefault(t *testing.T) {
 	}
 	if cfg.JWT.AccessTTL != 72*time.Hour {
 		t.Fatalf("expected access TTL %s, got %s", 72*time.Hour, cfg.JWT.AccessTTL)
+	}
+}
+
+func TestLoadTunnelDefaultsDisabled(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tunnel.Enabled {
+		t.Fatal("tunnels must be off by default")
+	}
+	if cfg.Tunnel.ExchangeWindow != 120*time.Second || cfg.Tunnel.TicketTTL != 30*time.Second {
+		t.Fatalf("unexpected tunnel time defaults: %+v", cfg.Tunnel)
+	}
+	if cfg.Tunnel.ConcurrentLimit != 10 || cfg.Tunnel.AllocationRateLimit != 30 {
+		t.Fatalf("unexpected tunnel quota defaults: %+v", cfg.Tunnel)
+	}
+	if cfg.Internal.Addr != ":8082" {
+		t.Fatalf("unexpected internal API address: %s", cfg.Internal.Addr)
+	}
+}
+
+func TestLoadTunnelSigningAndNodeConfiguration(t *testing.T) {
+	seed := make([]byte, ed25519.SeedSize)
+	for index := range seed {
+		seed[index] = byte(index)
+	}
+	private := ed25519.NewKeyFromSeed(seed)
+	t.Setenv("COLINK_TUNNEL_ENABLED", "true")
+	t.Setenv("COLINK_TUNNEL_SIGNING_KID", "test")
+	t.Setenv("COLINK_TUNNEL_SIGNING_KEYS", `{"test":"`+base64.StdEncoding.EncodeToString(seed)+`"}`)
+	t.Setenv("COLINK_NODE_TOKEN", "credential")
+	t.Setenv("COLINK_NODE_LOCATION", "35.68,139.77")
+	t.Setenv("COLINK_NODE_MAX_TUNNELS", "4321")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Tunnel.SigningKID != "test" {
+		t.Fatalf("unexpected tunnel configuration: %+v", cfg.Tunnel)
+	}
+	if string(cfg.Tunnel.SigningKeys["test"]) != string(private) || cfg.Internal.NodeToken != "credential" || cfg.Node.Token != "credential" {
+		t.Fatal("tunnel security configuration was not decoded correctly")
+	}
+	if cfg.Node.Location == nil || cfg.Node.Location.Latitude != 35.68 || cfg.Node.Location.Longitude != 139.77 || cfg.Node.MaxTunnels != 4321 {
+		t.Fatalf("unexpected node configuration: %+v", cfg.Node)
+	}
+}
+
+func TestLoadEnabledTunnelRequiresSecurityConfiguration(t *testing.T) {
+	t.Setenv("COLINK_TUNNEL_ENABLED", "true")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected enabled tunnel validation error")
+	}
+	for _, key := range []string{"COLINK_TUNNEL_SIGNING_KID", "COLINK_NODE_TOKEN"} {
+		if !strings.Contains(err.Error(), key) {
+			t.Fatalf("expected error to mention %s: %v", key, err)
+		}
+	}
+}
+
+func TestValidateTunnelNode(t *testing.T) {
+	cfg := &Config{Node: NodeConfig{
+		PublicURL:      "wss://node.example/colink-node",
+		CoordinatorURL: "https://coordinator.internal:8082", Token: "secret", MaxTunnels: 1000,
+	}}
+	if err := cfg.ValidateTunnelNode(); err != nil {
+		t.Fatalf("valid node config rejected: %v", err)
+	}
+	cfg.Node.PublicURL = "wss://user@node.example/path?secret=yes"
+	if err := cfg.ValidateTunnelNode(); err == nil || !strings.Contains(err.Error(), "COLINK_NODE_PUBLIC_URL") {
+		t.Fatalf("expected public URL validation error, got %v", err)
 	}
 }

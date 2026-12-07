@@ -1,9 +1,17 @@
 APP=colink-server
+TUNNEL_NODE_VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+TUNNEL_NODE_LDFLAGS = -X main.buildVersion=$(TUNNEL_NODE_VERSION)
 
-.PHONY: run test tidy fmt docker-up docker-down frontend-install frontend-dev frontend-test frontend-build
+.PHONY: run run-tunnel-node build-tunnel-node test tidy fmt docker-up docker-down frontend-install frontend-dev frontend-test frontend-build
 
 run:
 	go run ./cmd/server
+
+run-tunnel-node:
+	go run -ldflags "$(TUNNEL_NODE_LDFLAGS)" ./cmd/tunnel-node
+
+build-tunnel-node:
+	go build -ldflags "$(TUNNEL_NODE_LDFLAGS)" -o bin/tunnel-node ./cmd/tunnel-node
 
 test:
 	go test ./...

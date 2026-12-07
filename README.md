@@ -26,6 +26,14 @@ docker compose --env-file .env -f docker-compose.dev.yml up -d --build
 
 Note: when the same variable exists in both the terminal environment and the `.env` file, the terminal value takes precedence. Use `--env-file` to force file values.
 
+To test tunnels from other devices on the LAN (for example a phone), set the tunnel node's public URL to this machine's LAN address, for example in `.env`:
+
+```sh
+COLINK_DEV_NODE_PUBLIC_URL=ws://192.168.1.10:8090
+```
+
+Clients accept a `ws` node URL only when they reach the server over plain `http`.
+
 ## Production
 
 Get a GitHub token from [Personal access tokens](https://github.com/settings/personal-access-tokens), enable the `read:packages` permission, and use it with `docker login ghcr.io`.
@@ -72,7 +80,7 @@ docker compose up -d
 
 ## Environment Variables
 
-See `.env.example`. CoLink binaries read `COLINK_*` variables directly, and Docker Compose passes the same names into containers.
+See `.env.example` for main deployment and standalone binary settings, `.env.tunnel-node.example` for standalone tunnel nodes, and [`docs/tunnel/configuration.md`](docs/tunnel/configuration.md) for advanced tunnel tuning. CoLink binaries read `COLINK_*` variables directly, and Docker Compose passes supported names into containers.
 
 ## Services
 

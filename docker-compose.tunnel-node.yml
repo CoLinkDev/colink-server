@@ -1,0 +1,22 @@
+name: colink-tunnel-node
+
+services:
+  tunnel-node:
+    image: ghcr.io/colinkdev/colink-server-tunnel-node:${COLINK_SERVER_IMAGE_TAG:?COLINK_SERVER_IMAGE_TAG is required}
+    restart: always
+    stop_grace_period: 610s
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    ports:
+      - "${COLINK_NODE_BIND_ADDR:-127.0.0.1}:${COLINK_NODE_HOST_PORT:-8090}:8090"
+    environment:
+      COLINK_SERVER_MODE: ${COLINK_SERVER_MODE:-release}
+      COLINK_NODE_LISTEN_ADDR: :8090
+      COLINK_NODE_PUBLIC_URL: ${COLINK_NODE_PUBLIC_URL:?COLINK_NODE_PUBLIC_URL is required}
+      COLINK_NODE_COORDINATOR_URL: ${COLINK_NODE_COORDINATOR_URL:?COLINK_NODE_COORDINATOR_URL is required}
+      COLINK_NODE_TOKEN: ${COLINK_NODE_TOKEN:?COLINK_NODE_TOKEN is required}
+      COLINK_NODE_DRAIN_GRACE: ${COLINK_NODE_DRAIN_GRACE:-}
+      COLINK_NODE_MAX_TUNNELS: ${COLINK_NODE_MAX_TUNNELS:-}
+      COLINK_NODE_LOCATION: ${COLINK_NODE_LOCATION:-}

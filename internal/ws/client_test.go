@@ -104,6 +104,7 @@ func newReadPumpTestClient(t *testing.T, maxMessageBytes int64, onDisconnect fun
 
 		client, err := NewClient(
 			connection,
+			"127.0.0.1",
 			uuid.NewString(),
 			uuid.NewString(),
 			"test-device",

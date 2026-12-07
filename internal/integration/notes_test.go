@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"colink-server/internal/pkg"
 )
 
 type noteAttachmentDTO struct {
@@ -233,7 +235,7 @@ func TestNotesFlow(t *testing.T) {
 		"markdown":      "",
 		"tagIds":        []string{},
 		"attachmentIds": []string{},
-	}), http.StatusBadRequest, 4002)
+	}), http.StatusConflict, pkg.CodeNoteIDUnavailable)
 
 	// Get returns the same note.
 	got := decodeOK[noteDTO](t, a.request(http.MethodGet, "/api/v1/notes/"+noteID, bearer(auth.Token), nil))

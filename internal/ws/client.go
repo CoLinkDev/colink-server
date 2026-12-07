@@ -16,6 +16,7 @@ const (
 
 type Client struct {
 	conn                *websocket.Conn
+	clientIP            string
 	userID              string
 	deviceID            string
 	deviceUUID          uuid.UUID
@@ -37,6 +38,7 @@ type Client struct {
 
 func NewClient(
 	conn *websocket.Conn,
+	clientIP string,
 	userID string,
 	deviceID string,
 	deviceName string,
@@ -55,6 +57,7 @@ func NewClient(
 
 	return &Client{
 		conn:                conn,
+		clientIP:            clientIP,
 		userID:              userID,
 		deviceID:            deviceID,
 		deviceUUID:          deviceUUID,
@@ -69,6 +72,10 @@ func NewClient(
 		onDisconnect:        onDisconnect,
 		pongTimeout:         webSocketPongTimeout,
 	}, nil
+}
+
+func (c *Client) ClientIP() string {
+	return c.clientIP
 }
 
 func (c *Client) ReadPump() {

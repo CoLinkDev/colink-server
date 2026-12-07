@@ -11,10 +11,11 @@ import (
 	"colink-server/internal/middleware"
 	"colink-server/internal/repository"
 	"colink-server/internal/service"
+	"colink-server/internal/tunnel/coordinator"
 	"colink-server/internal/ws"
 )
 
-func NewMainRouter(cfg *config.Config, db *gorm.DB, log *zap.Logger) *gin.Engine {
+func NewMainRouter(cfg *config.Config, db *gorm.DB, log *zap.Logger, tunnelCoordinator *coordinator.Coordinator) *gin.Engine {
 	userRepo := repository.NewUserRepository(db)
 	deviceRepo := repository.NewDeviceRepository(db)
 	tokenRepo := repository.NewTokenRepository(db)
@@ -49,11 +50,14 @@ func NewMainRouter(cfg *config.Config, db *gorm.DB, log *zap.Logger) *gin.Engine
 	noteTagHandler := NewNoteTagHandler(tagService)
 	noteAttachmentHandler := NewNoteAttachmentHandler(attachmentService)
 	syncHandler := NewSyncHandler(syncService)
+	tunnelHandler := NewTunnelHandler(tunnelCoordinator)
+	tunnelHandler.SetHub(hub)
 	authMiddleware := middleware.NewAuthMiddleware(cfg.JWT.Secret, userRepo)
+	deviceSignatureMiddleware := middleware.NewDeviceSignatureMiddleware(db)
 
 	router := newBaseRouter(log)
 	router.Use(requestBodyLimit(cfg))
-	registerMainRoutes(router, authHandler, deviceHandler, meHandler, wsHandler, pushHandler, noteHandler, noteTagHandler, noteAttachmentHandler, syncHandler, authMiddleware)
+	registerMainRoutes(router, authHandler, deviceHandler, meHandler, wsHandler, pushHandler, noteHandler, noteTagHandler, noteAttachmentHandler, syncHandler, tunnelHandler, authMiddleware, deviceSignatureMiddleware)
 	serveFrontend(router)
 	return router
 }
@@ -68,7 +72,7 @@ func NewUpdateRouter(cfg *config.Config, db *gorm.DB, log *zap.Logger) (*gin.Eng
 	return router, updateService
 }
 
-func NewRouter(cfg *config.Config, db *gorm.DB, log *zap.Logger) (*gin.Engine, *service.UpdateService) {
+func NewRouter(cfg *config.Config, db *gorm.DB, log *zap.Logger, tunnelCoordinator *coordinator.Coordinator) (*gin.Engine, *service.UpdateService) {
 	router := newBaseRouter(log)
 	router.Use(requestBodyLimit(cfg))
 
@@ -109,9 +113,12 @@ func NewRouter(cfg *config.Config, db *gorm.DB, log *zap.Logger) (*gin.Engine, *
 	noteTagHandler := NewNoteTagHandler(tagService)
 	noteAttachmentHandler := NewNoteAttachmentHandler(attachmentService)
 	syncHandler := NewSyncHandler(syncService)
+	tunnelHandler := NewTunnelHandler(tunnelCoordinator)
+	tunnelHandler.SetHub(hub)
 	authMiddleware := middleware.NewAuthMiddleware(cfg.JWT.Secret, userRepo)
+	deviceSignatureMiddleware := middleware.NewDeviceSignatureMiddleware(db)
 
-	registerMainRoutes(router, authHandler, deviceHandler, meHandler, wsHandler, pushHandler, noteHandler, noteTagHandler, noteAttachmentHandler, syncHandler, authMiddleware)
+	registerMainRoutes(router, authHandler, deviceHandler, meHandler, wsHandler, pushHandler, noteHandler, noteTagHandler, noteAttachmentHandler, syncHandler, tunnelHandler, authMiddleware, deviceSignatureMiddleware)
 	registerUpdateRoutes(router, updateHandler)
 	serveFrontend(router)
 	return router, updateService
@@ -172,7 +179,9 @@ func registerMainRoutes(
 	noteTagHandler *NoteTagHandler,
 	noteAttachmentHandler *NoteAttachmentHandler,
 	syncHandler *SyncHandler,
+	tunnelHandler *TunnelHandler,
 	authMiddleware *middleware.AuthMiddleware,
+	deviceSignatureMiddleware *middleware.DeviceSignatureMiddleware,
 ) {
 	api := router.Group("/api")
 	v1 := api.Group("/v1")
@@ -198,6 +207,13 @@ func registerMainRoutes(
 	wsGroup := v1.Group("/ws")
 	wsGroup.Use(authMiddleware.RequireAuth())
 	wsGroup.POST("/ticket", wsHandler.CreateTicket)
+
+	tunnels := v1.Group("/tunnels")
+	tunnels.Use(authMiddleware.RequireAuth(), deviceSignatureMiddleware.Require())
+	tunnels.GET("/availability", tunnelHandler.Availability)
+	tunnels.POST("", tunnelHandler.Allocate)
+	tunnels.DELETE("/:tunnelId", tunnelHandler.Cancel)
+	tunnels.POST("/:tunnelId/tickets", tunnelHandler.Ticket)
 
 	push := api.Group("/push")
 	push.Use(authMiddleware.RequireAuthWithFailure(pushHandler.Unauthorized))

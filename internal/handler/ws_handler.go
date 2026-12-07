@@ -11,9 +11,9 @@ import (
 )
 
 type WsHandler struct {
-	wsService      *service.WsService
+	wsService       *service.WsService
 	maxMessageBytes int64
-	upgrader       websocket.Upgrader
+	upgrader        websocket.Upgrader
 }
 
 func NewWsHandler(wsService *service.WsService, maxMessageBytes int64) *WsHandler {
@@ -70,6 +70,7 @@ func (h *WsHandler) Connect(c *gin.Context) {
 		return
 	}
 
+	clientIP := c.ClientIP()
 	conn, err := h.upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		h.wsService.LogUpgradeFailure(err)
@@ -78,6 +79,7 @@ func (h *WsHandler) Connect(c *gin.Context) {
 
 	client, err := ws.NewClient(
 		conn,
+		clientIP,
 		session.UserID,
 		session.DeviceID,
 		session.DeviceName,

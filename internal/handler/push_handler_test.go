@@ -102,6 +102,8 @@ func TestPushRoutesRegisterWithoutPathConflicts(t *testing.T) {
 		NewNoteTagHandler(nil),
 		NewNoteAttachmentHandler(nil),
 		NewSyncHandler(nil),
+		NewTunnelHandler(nil),
 		middleware.NewAuthMiddleware("test-secret", nil),
+		middleware.NewDeviceSignatureMiddleware(nil),
 	)
 }

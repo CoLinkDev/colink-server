@@ -34,7 +34,7 @@ func TestAllowTicketIssueRemovesExpiredHistory(t *testing.T) {
 
 func TestAllowTicketIssueUsesConfiguredPerDeviceLimit(t *testing.T) {
 	service := &WsService{
-		ticketRateLimit: 2,
+		ticketRateLimit:       2,
 		ticketLimitByDeviceID: make(map[string][]time.Time),
 	}
 	now := time.Now().UTC()
@@ -237,7 +237,7 @@ func newTestWsClient(t *testing.T, hub *ws.Hub, userID string, deviceID string) 
 			return
 		}
 
-		client, err := ws.NewClient(conn, userID, deviceID, "test-device", "test", "1.0.0", "1.0.0", nil, 8*1024*1024, nil, nil)
+		client, err := ws.NewClient(conn, "127.0.0.1", userID, deviceID, "test-device", "test", "1.0.0", "1.0.0", nil, 8*1024*1024, nil, nil)
 		if err != nil {
 			t.Errorf("new websocket client: %v", err)
 			_ = conn.Close()

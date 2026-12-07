@@ -6,7 +6,7 @@ x-colink-image: &colink-image
     args:
       HTTP_PROXY: ${COLINK_HTTP_PROXY:-}
       HTTPS_PROXY: ${COLINK_HTTPS_PROXY:-}
-      NO_PROXY: ${COLINK_NO_PROXY:-localhost,127.0.0.1,postgres}
+      NO_PROXY: ${COLINK_NO_PROXY:-localhost,127.0.0.1}
 
 x-colink-db-env: &colink-db-env
   COLINK_DATABASE_HOST: postgres
@@ -14,7 +14,7 @@ x-colink-db-env: &colink-db-env
   COLINK_DATABASE_USER: colink
   COLINK_DATABASE_PASSWORD: colink
   COLINK_DATABASE_SSLMODE: disable
-  COLINK_DATABASE_CONNECT_TIMEOUT: 2m
+  COLINK_DATABASE_CONNECT_TIMEOUT: ${COLINK_DATABASE_CONNECT_TIMEOUT:-}
 
 services:
   postgres:
@@ -49,18 +49,25 @@ services:
       <<: *colink-db-env
       COLINK_DATABASE_DBNAME: colink
       COLINK_JWT_SECRET: ${COLINK_JWT_SECRET:-dev-jwt-secret}
-      COLINK_JWT_ACCESS_TTL: ${COLINK_JWT_ACCESS_TTL:-72h}
-      COLINK_JWT_REFRESH_TTL: ${COLINK_JWT_REFRESH_TTL:-720h}
-      COLINK_WS_TICKET_TTL: ${COLINK_WS_TICKET_TTL:-30s}
-      COLINK_WS_TICKET_RATE_LIMIT: ${COLINK_WS_TICKET_RATE_LIMIT:-20}
-      COLINK_WS_MAX_MESSAGE_BYTES: ${COLINK_WS_MAX_MESSAGE_BYTES:-8388608}
-      COLINK_DEVICE_LIMIT: ${COLINK_DEVICE_LIMIT:-20}
-      COLINK_NOTES_LIMIT_BYTES: ${COLINK_NOTES_LIMIT_BYTES:-1073741824}
-      COLINK_NOTES_MAX_ATTACHMENT_BYTES: ${COLINK_NOTES_MAX_ATTACHMENT_BYTES:-104857600}
-      COLINK_NOTES_MAX_MARKDOWN_BYTES: ${COLINK_NOTES_MAX_MARKDOWN_BYTES:-2097152}
-      COLINK_NOTES_ATTACHMENT_RETENTION: ${COLINK_NOTES_ATTACHMENT_RETENTION:-168h}
-      COLINK_NOTES_CHANGELOG_RETENTION: ${COLINK_NOTES_CHANGELOG_RETENTION:-720h}
+      COLINK_JWT_ACCESS_TTL: ${COLINK_JWT_ACCESS_TTL:-}
+      COLINK_JWT_REFRESH_TTL: ${COLINK_JWT_REFRESH_TTL:-}
+      COLINK_WS_TICKET_TTL: ${COLINK_WS_TICKET_TTL:-}
+      COLINK_WS_TICKET_RATE_LIMIT: ${COLINK_WS_TICKET_RATE_LIMIT:-}
+      COLINK_WS_MAX_MESSAGE_BYTES: ${COLINK_WS_MAX_MESSAGE_BYTES:-}
+      COLINK_DEVICE_LIMIT: ${COLINK_DEVICE_LIMIT:-}
+      COLINK_NOTES_LIMIT_BYTES: ${COLINK_NOTES_LIMIT_BYTES:-}
+      COLINK_NOTES_MAX_ATTACHMENT_BYTES: ${COLINK_NOTES_MAX_ATTACHMENT_BYTES:-}
+      COLINK_NOTES_MAX_MARKDOWN_BYTES: ${COLINK_NOTES_MAX_MARKDOWN_BYTES:-}
+      COLINK_NOTES_ATTACHMENT_RETENTION: ${COLINK_NOTES_ATTACHMENT_RETENTION:-}
+      COLINK_NOTES_CHANGELOG_RETENTION: ${COLINK_NOTES_CHANGELOG_RETENTION:-}
       COLINK_NOTES_STORAGE_PATH: /app/data/notes
+      COLINK_INTERNAL_API_ADDR: :8082
+      COLINK_TUNNEL_ENABLED: ${COLINK_TUNNEL_ENABLED:-}
+      COLINK_TUNNEL_SIGNING_KID: dev
+      # Public development fixtures only. Never use these keys in production.
+      COLINK_TUNNEL_SIGNING_KEYS: '{"dev":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="}'
+      COLINK_NODE_TOKEN: local-development-node
+      COLINK_TUNNEL_GEOIP_DB: ${COLINK_TUNNEL_GEOIP_DB:-}
     volumes:
       - notes-data:/app/data/notes
     networks:
@@ -80,15 +87,35 @@ services:
       COLINK_SERVER_PORT: 8081
       <<: *colink-db-env
       COLINK_DATABASE_DBNAME: colink_update
-      COLINK_UPDATE_CHECK_INTERVAL: ${COLINK_UPDATE_CHECK_INTERVAL:-30m}
+      COLINK_UPDATE_CHECK_INTERVAL: ${COLINK_UPDATE_CHECK_INTERVAL:-}
       COLINK_UPDATE_STORAGE_PATH: /app/data/updates
       COLINK_UPDATE_GITHUB_TOKEN: ${COLINK_UPDATE_GITHUB_TOKEN:-}
-      COLINK_UPDATE_GITHUB_REPOS: ${COLINK_UPDATE_GITHUB_REPOS:-CoLinkDev:colink-android:android,CoLinkDev:colink-desktop:windows}
+      COLINK_UPDATE_GITHUB_REPOS: ${COLINK_UPDATE_GITHUB_REPOS:-}
       COLINK_HTTP_PROXY: ${COLINK_HTTP_PROXY:-}
       COLINK_HTTPS_PROXY: ${COLINK_HTTPS_PROXY:-}
-      COLINK_NO_PROXY: ${COLINK_NO_PROXY:-localhost,127.0.0.1,postgres,server,update}
+      COLINK_NO_PROXY: ${COLINK_NO_PROXY:-}
     volumes:
       - update-data:/app/data/updates
+    networks:
+      - colink
+
+  tunnel-node:
+    profiles: ["tunnel"]
+    build:
+      context: .
+      dockerfile: Dockerfile.tunnel-node
+    depends_on:
+      - server
+    ports:
+      # Reachable from other devices on the LAN, so that phones can use tunnels in development.
+      - "8090:8090"
+    stop_grace_period: 610s
+    environment:
+      # Set to ws://<this machine's LAN IP>:8090 to test tunnels from other devices.
+      COLINK_NODE_PUBLIC_URL: ${COLINK_DEV_NODE_PUBLIC_URL:-ws://localhost:8090}
+      # This HTTP connection stays on the private Compose network.
+      COLINK_NODE_COORDINATOR_URL: http://server:8082
+      COLINK_NODE_TOKEN: local-development-node
     networks:
       - colink
 

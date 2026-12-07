@@ -24,7 +24,9 @@ import (
 	"colink-server/internal/app"
 	"colink-server/internal/config"
 	"colink-server/internal/handler"
+	"colink-server/internal/node/registry"
 	"colink-server/internal/pkg"
+	"colink-server/internal/tunnel/coordinator"
 )
 
 type testApp struct {
@@ -440,7 +442,12 @@ func newTestAppWithDeviceLimit(t *testing.T, ticketTTL time.Duration, deviceLimi
 		t.Fatalf("run main migrations: %v", err)
 	}
 
-	router := handler.NewMainRouter(cfg, db, zap.NewNop())
+	nodeRegistry := registry.New(db, cfg.Tunnel.SigningKeys, cfg.Tunnel.SigningKID)
+	tunnelCoordinator, err := coordinator.New(db, nodeRegistry, cfg.Tunnel)
+	if err != nil {
+		t.Fatalf("initialize tunnel coordinator: %v", err)
+	}
+	router := handler.NewMainRouter(cfg, db, zap.NewNop(), tunnelCoordinator)
 	server := httptest.NewServer(router)
 	return &testApp{cfg: cfg, db: db, sqlDB: sqlDB, server: server}
 }

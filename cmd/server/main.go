@@ -16,7 +16,9 @@ import (
 	"colink-server/internal/config"
 	"colink-server/internal/handler"
 	"colink-server/internal/janitor"
+	"colink-server/internal/node/registry"
 	"colink-server/internal/repository"
+	"colink-server/internal/tunnel/coordinator"
 )
 
 func main() {
@@ -53,7 +55,18 @@ func main() {
 		log.Fatal("run main migrations", zap.Error(err))
 	}
 
-	router := handler.NewMainRouter(cfg, db, log)
+	nodeRegistry := registry.New(db, cfg.Tunnel.SigningKeys, cfg.Tunnel.SigningKID)
+	tunnelCoordinator, err := coordinator.New(db, nodeRegistry, cfg.Tunnel)
+	if err != nil {
+		log.Fatal("initialize tunnel coordinator", zap.Error(err))
+	}
+	if cfg.Tunnel.Enabled {
+		if _, err := nodeRegistry.EnsureKeySet(context.Background()); err != nil {
+			log.Fatal("initialize tunnel key set", zap.Error(err))
+		}
+	}
+	router := handler.NewMainRouter(cfg, db, log, tunnelCoordinator)
+	internalRouter := handler.NewInternalRouter(log, nodeRegistry, cfg.Internal.NodeToken, tunnelCoordinator)
 	bgCtx, stopBackground := context.WithCancel(context.Background())
 	defer stopBackground()
 
@@ -68,12 +81,28 @@ func main() {
 		log,
 	).Run(bgCtx)
 
+	go tunnelCoordinator.RunMaintenance(bgCtx, 10*time.Second)
+
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Server.Port),
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+
+	internalServer := &http.Server{
+		Addr:              cfg.Internal.Addr,
+		Handler:           internalRouter,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+
+	go func() {
+		log.Info("internal node API started", zap.String("address", cfg.Internal.Addr))
+		if err := internalServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatal("listen internal node API", zap.Error(err))
+		}
+	}()
 
 	go func() {
 		log.Info(
@@ -95,6 +124,9 @@ func main() {
 	defer cancel()
 	stopBackground()
 
+	if err := internalServer.Shutdown(ctx); err != nil {
+		log.Error("shutdown internal node API", zap.Error(err))
+	}
 	if err := server.Shutdown(ctx); err != nil {
 		log.Error("shutdown server", zap.Error(err))
 	}
