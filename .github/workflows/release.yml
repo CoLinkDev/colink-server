@@ -28,6 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -53,6 +56,7 @@ jobs:
         with:
           context: .
           file: Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -74,9 +78,70 @@ jobs:
         with:
           context: .
           file: Dockerfile.tunnel-node
+          platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta-tunnel-node.outputs.tags }}
           labels: ${{ steps.meta-tunnel-node.outputs.labels }}
           build-args: TUNNEL_NODE_VERSION=${{ github.ref_name }}
           cache-from: type=gha,scope=tunnel-node
           cache-to: type=gha,mode=max,scope=tunnel-node
+
+  build-tunnel-node-binaries:
+    needs: create-release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build tunnel-node binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          work_dir="$(pwd -P)"
+          mkdir -p "$work_dir/dist"
+          staging="$(mktemp -d)"
+          trap 'rm -rf "$staging"' EXIT
+
+          targets=(
+            "linux amd64 tar.gz"
+            "linux arm64 tar.gz"
+            "darwin amd64 tar.gz"
+            "darwin arm64 tar.gz"
+            "windows amd64 zip"
+            "windows arm64 zip"
+          )
+
+          for target in "${targets[@]}"; do
+            read -r goos goarch ext <<< "$target"
+            bin="tunnel-node"
+            if [ "$goos" = "windows" ]; then
+              bin="tunnel-node.exe"
+            fi
+            target_dir="$staging/${goos}-${goarch}"
+            mkdir -p "$target_dir"
+
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build \
+              -trimpath \
+              -ldflags "-s -w -X main.buildVersion=${{ github.ref_name }}" \
+              -o "$target_dir/$bin" \
+              ./cmd/tunnel-node
+
+            archive="tunnel-node-${{ github.ref_name }}-${goos}-${goarch}.${ext}"
+            if [ "$ext" = "tar.gz" ]; then
+              tar -C "$target_dir" -czf "$work_dir/dist/$archive" "$bin"
+            else
+              (cd "$target_dir" && zip -q "$work_dir/dist/$archive" "$bin")
+            fi
+          done
+
+          (cd "$work_dir/dist" && sha256sum tunnel-node-* > SHA256SUMS.txt)
+
+      - name: Upload tunnel-node binaries to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/tunnel-node-*
+            dist/SHA256SUMS.txt
