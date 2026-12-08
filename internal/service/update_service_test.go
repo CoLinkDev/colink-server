@@ -6,11 +6,16 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+
 	"colink-server/internal/model"
 	"colink-server/internal/pkg"
+	"colink-server/internal/repository"
 )
 
 func TestNormalizeVersion(t *testing.T) {
@@ -102,44 +107,72 @@ func TestFilterReleaseAssets(t *testing.T) {
 }
 
 func TestSelectTauriAssets(t *testing.T) {
+	const (
+		x64Archive   = "CoLink_1.2.7_x64-setup.nsis.zip"
+		x64Signature = x64Archive + ".sig"
+		armArchive   = "CoLink_1.2.7_arm64-setup.nsis.zip"
+		armSignature = armArchive + ".sig"
+		oldArchive   = "CoLink_1.2.7-setup.nsis.zip"
+		oldSignature = oldArchive + ".sig"
+	)
+	mixed := []string{x64Archive, x64Signature, armArchive, armSignature}
 	tests := []struct {
 		name          string
-		assets        []model.ReleaseAsset
-		wantArchive   bool
-		wantSignature bool
+		architecture  string
+		files         []string
+		wantArchive   string
+		wantSignature string
 	}{
-		{
-			name: "complete pair",
-			assets: []model.ReleaseAsset{
-				{FileName: "CoLink_1.2.7_x64-setup.nsis.zip"},
-				{FileName: "CoLink_1.2.7_x64-setup.nsis.zip.sig"},
-			},
-			wantArchive: true, wantSignature: true,
-		},
-		{
-			name: "archive only",
-			assets: []model.ReleaseAsset{
-				{FileName: "CoLink_1.2.7_x64-setup.nsis.zip"},
-			},
-			wantArchive: true,
-		},
-		{
-			name: "signature only",
-			assets: []model.ReleaseAsset{
-				{FileName: "CoLink_1.2.7_x64-setup.nsis.zip.sig"},
-			},
-			wantSignature: true,
-		},
+		{name: "mixed x64", architecture: updateArchitectureX64, files: mixed, wantArchive: x64Archive, wantSignature: x64Signature},
+		{name: "mixed arm64", architecture: updateArchitectureARM64, files: mixed, wantArchive: armArchive, wantSignature: armSignature},
+		{name: "legacy x64", architecture: updateArchitectureX64, files: []string{oldArchive, oldSignature}, wantArchive: oldArchive, wantSignature: oldSignature},
+		{name: "legacy arm64 rejected", architecture: updateArchitectureARM64, files: []string{oldArchive, oldSignature}},
+		{name: "explicit x64 preferred", architecture: updateArchitectureX64, files: []string{oldArchive, oldSignature, x64Archive, x64Signature}, wantArchive: x64Archive, wantSignature: x64Signature},
+		{name: "legacy x64 alongside arm64", architecture: updateArchitectureX64, files: []string{oldArchive, oldSignature, armArchive, armSignature}, wantArchive: oldArchive, wantSignature: oldSignature},
+		{name: "x64 rejects arm64", architecture: updateArchitectureX64, files: []string{armArchive, armSignature}},
+		{name: "arm64 rejects x64", architecture: updateArchitectureARM64, files: []string{x64Archive, x64Signature}},
+		{name: "archive only", architecture: updateArchitectureX64, files: []string{x64Archive}, wantArchive: x64Archive},
+		{name: "signature only", architecture: updateArchitectureX64, files: []string{x64Signature}, wantSignature: x64Signature},
+		{name: "x64 missing matching signature", architecture: updateArchitectureX64, files: []string{x64Archive, armSignature}, wantArchive: x64Archive},
+		{name: "arm64 missing matching signature", architecture: updateArchitectureARM64, files: []string{armArchive, x64Signature}, wantArchive: armArchive},
+		{name: "incomplete explicit archive blocks legacy fallback", architecture: updateArchitectureX64, files: []string{x64Archive, oldArchive, oldSignature}, wantArchive: x64Archive},
+		{name: "incomplete explicit signature blocks legacy fallback", architecture: updateArchitectureX64, files: []string{x64Signature, oldArchive, oldSignature}, wantSignature: x64Signature},
+		{name: "ambiguous x64 archives", architecture: updateArchitectureX64, files: []string{x64Archive, x64Signature, "CoLink_1.2.7_x64-full.nsis.zip", oldArchive, oldSignature}},
+		{name: "ambiguous x64 signatures", architecture: updateArchitectureX64, files: []string{x64Archive, x64Signature, "CoLink_1.2.7_x64-full.nsis.zip.sig"}},
+		{name: "ambiguous arm64 archives", architecture: updateArchitectureARM64, files: []string{armArchive, armSignature, "CoLink_1.2.7_arm64-full.nsis.zip"}},
+		{name: "ambiguous arm64 signatures", architecture: updateArchitectureARM64, files: []string{armArchive, armSignature, "CoLink_1.2.7_arm64-full.nsis.zip.sig"}},
+		{name: "ambiguous legacy archives", architecture: updateArchitectureX64, files: []string{oldArchive, oldSignature, "CoLink_1.2.7-full.nsis.zip"}},
+		{name: "ambiguous legacy signatures", architecture: updateArchitectureX64, files: []string{oldArchive, oldSignature, "CoLink_1.2.7-full.nsis.zip.sig"}},
+		{name: "other architecture ambiguity ignored", architecture: updateArchitectureX64, files: []string{x64Archive, x64Signature, armArchive, armSignature, "CoLink_1.2.7_arm64-full.nsis.zip"}, wantArchive: x64Archive, wantSignature: x64Signature},
+		{name: "unrelated installer ignored", architecture: updateArchitectureX64, files: []string{"CoLink_1.2.7_x64-setup.exe", oldArchive, oldSignature}, wantArchive: oldArchive, wantSignature: oldSignature},
+		{name: "case insensitive architecture alias", architecture: updateArchitectureARM64, files: []string{"CoLink_AARCH64-setup.NSIS.ZIP", "CoLink_AARCH64-setup.NSIS.ZIP.SIG"}, wantArchive: "CoLink_AARCH64-setup.NSIS.ZIP", wantSignature: "CoLink_AARCH64-setup.NSIS.ZIP.SIG"},
+		{name: "empty architecture rejected", files: []string{oldArchive, oldSignature}},
+		{name: "unknown architecture rejected", architecture: "unknown", files: mixed},
+		{name: "no assets", architecture: updateArchitectureX64},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			archive, signature := selectTauriAssets(test.assets)
-			if (archive != nil) != test.wantArchive {
-				t.Fatalf("archive present = %t, want %t", archive != nil, test.wantArchive)
+			assets := make([]model.ReleaseAsset, len(test.files))
+			for i, name := range test.files {
+				assets[i].FileName = name
 			}
-			if (signature != nil) != test.wantSignature {
-				t.Fatalf("signature present = %t, want %t", signature != nil, test.wantSignature)
+			// Selection must not depend on the release's asset ordering.
+			for _, reverse := range []bool{false, true} {
+				if reverse {
+					slices.Reverse(assets)
+				}
+				archive, signature := selectTauriAssets(assets, test.architecture)
+				var archiveName, signatureName string
+				if archive != nil {
+					archiveName = archive.FileName
+				}
+				if signature != nil {
+					signatureName = signature.FileName
+				}
+				if archiveName != test.wantArchive || signatureName != test.wantSignature {
+					t.Fatalf("selectTauriAssets(reverse=%t) = (%q, %q), want (%q, %q)", reverse, archiveName, signatureName, test.wantArchive, test.wantSignature)
+				}
 			}
 		})
 	}
@@ -147,14 +180,124 @@ func TestSelectTauriAssets(t *testing.T) {
 
 func TestGetTauriManifestRejectsInvalidCurrentVersionBeforeLookup(t *testing.T) {
 	service := &UpdateService{}
-
-	_, err := service.GetTauriManifest("windows", "x86_64", "invalid")
-	var appErr *pkg.AppError
-	if !errors.As(err, &appErr) {
-		t.Fatalf("GetTauriManifest() error = %v, want AppError", err)
+	for _, arch := range []string{"x86_64", "x64", "amd64", "aarch64", "arm64", " AARCH64 "} {
+		t.Run(arch, func(t *testing.T) {
+			_, err := service.GetTauriManifest(" WINDOWS ", arch, "invalid")
+			var appErr *pkg.AppError
+			if !errors.As(err, &appErr) {
+				t.Fatalf("GetTauriManifest() error = %v, want AppError", err)
+			}
+			if appErr.HTTPStatus != http.StatusBadRequest || appErr.Code != pkg.CodeInvalidParameter {
+				t.Fatalf("GetTauriManifest() error = (%d, %d), want (%d, %d)", appErr.HTTPStatus, appErr.Code, http.StatusBadRequest, pkg.CodeInvalidParameter)
+			}
+		})
 	}
-	if appErr.HTTPStatus != http.StatusBadRequest || appErr.Code != pkg.CodeInvalidParameter {
-		t.Fatalf("GetTauriManifest() error = (%d, %d), want (%d, %d)", appErr.HTTPStatus, appErr.Code, http.StatusBadRequest, pkg.CodeInvalidParameter)
+}
+
+func TestGetTauriManifestUnsupportedTargetOrArchitecture(t *testing.T) {
+	service := &UpdateService{}
+	for _, test := range []struct {
+		target string
+		arch   string
+	}{
+		{target: "linux", arch: "x86_64"},
+		{target: "darwin", arch: "aarch64"},
+		{target: "", arch: "x86_64"},
+		{target: "windows", arch: ""},
+		{target: "windows", arch: "  "},
+		{target: "windows", arch: "unknown"},
+		{target: "windows", arch: "x86"},
+		{target: "windows", arch: "arm64-v8a"},
+	} {
+		t.Run(test.target+"/"+test.arch, func(t *testing.T) {
+			for _, version := range []string{"1.2.6", "invalid"} {
+				manifest, err := service.GetTauriManifest(test.target, test.arch, version)
+				if manifest != nil || err != nil {
+					t.Fatalf("GetTauriManifest(%q, %q, %q) = %#v, %v; want nil, nil", test.target, test.arch, version, manifest, err)
+				}
+			}
+		})
+	}
+}
+
+func TestGetTauriManifestSelectsArchitecture(t *testing.T) {
+	assets := []model.ReleaseAsset{
+		{FileName: "CoLink_1.2.7_x64-setup.nsis.zip", SHA256: "x64-checksum"},
+		{FileName: "CoLink_1.2.7_x64-setup.nsis.zip.sig"},
+		{FileName: "CoLink_1.2.7_arm64-setup.nsis.zip", SHA256: "arm64-checksum"},
+		{FileName: "CoLink_1.2.7_arm64-setup.nsis.zip.sig"},
+	}
+	cacheDir := t.TempDir()
+	for i := range assets {
+		assets[i].FilePath = filepath.Join(cacheDir, assets[i].FileName)
+		if err := os.WriteFile(assets[i].FilePath, []byte("  "+assets[i].FileName+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release := model.AppRelease{
+		Platform: "windows", Version: "1.2.7", ReleaseNotes: "release notes",
+		PublishedAt: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
+	}
+	// Supply repository query results without a running database or new dependencies.
+	db, err := gorm.Open(postgres.New(postgres.Config{DSN: "host=localhost user=test dbname=test sslmode=disable"}), &gorm.Config{DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.Callback().Query().Replace("gorm:query", func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *model.AppRelease:
+			*dest = release
+		case *[]model.ReleaseAsset:
+			*dest = assets
+		default:
+			t.Fatalf("unexpected query destination %T", dest)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	service := &UpdateService{releaseRepo: repository.NewReleaseRepository(db)}
+	for _, test := range []struct {
+		arch  string
+		index int
+	}{
+		{arch: "x86_64", index: 0},
+		{arch: "x64", index: 0},
+		{arch: "amd64", index: 0},
+		{arch: "aarch64", index: 2},
+		{arch: "arm64", index: 2},
+		{arch: " AARCH64 ", index: 2},
+	} {
+		t.Run(test.arch, func(t *testing.T) {
+			manifest, err := service.GetTauriManifest(" WINDOWS ", test.arch, "1.2.6")
+			if err != nil || manifest == nil {
+				t.Fatalf("GetTauriManifest() = %#v, %v; want manifest", manifest, err)
+			}
+			want := TauriManifest{
+				Version: "1.2.7", Notes: "release notes", PubDate: "2026-01-01T00:00:00Z",
+				URL:       "/api/v1/update/download/windows/1.2.7/" + assets[test.index].FileName,
+				Signature: assets[test.index+1].FileName, SHA256: assets[test.index].SHA256,
+			}
+			if *manifest != want {
+				t.Fatalf("manifest = %#v, want %#v", *manifest, want)
+			}
+		})
+	}
+	for _, version := range []string{"1.2.7", "1.2.8"} {
+		manifest, err := service.GetTauriManifest("windows", "aarch64", version)
+		if manifest != nil || err != nil {
+			t.Fatalf("GetTauriManifest(currentVersion=%q) = %#v, %v; want nil, nil", version, manifest, err)
+		}
+	}
+	// An x64 signature must not complete an ARM64 archive's manifest.
+	assets = assets[:3]
+	manifest, err := service.GetTauriManifest("windows", "aarch64", "1.2.6")
+	if manifest != nil || err != nil {
+		t.Fatalf("GetTauriManifest(missing ARM64 signature) = %#v, %v; want nil, nil", manifest, err)
 	}
 }
 

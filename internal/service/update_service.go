@@ -225,7 +225,11 @@ func (s *UpdateService) GetLatestRelease(platform, architecture, currentVersion 
 }
 
 func (s *UpdateService) GetTauriManifest(target, arch, currentVersion string) (*TauriManifest, error) {
-	if !strings.EqualFold(strings.TrimSpace(target), "windows") || strings.TrimSpace(arch) != "x86_64" {
+	if !strings.EqualFold(strings.TrimSpace(target), "windows") || strings.TrimSpace(arch) == "" {
+		return nil, nil
+	}
+	architecture, err := normalizeUpdateArchitecture("windows", arch)
+	if err != nil {
 		return nil, nil
 	}
 	if _, err := parseSemver(currentVersion); err != nil {
@@ -252,7 +256,7 @@ func (s *UpdateService) GetTauriManifest(target, arch, currentVersion string) (*
 	if err != nil {
 		return nil, pkg.InternalError(err)
 	}
-	archive, signature := selectTauriAssets(assets)
+	archive, signature := selectTauriAssets(assets, architecture)
 	if archive == nil || signature == nil {
 		return nil, nil
 	}
@@ -806,19 +810,42 @@ func isAssetTokenCharacter(value byte) bool {
 	return value >= 'a' && value <= 'z' || value >= '0' && value <= '9'
 }
 
-func selectTauriAssets(assets []model.ReleaseAsset) (*model.ReleaseAsset, *model.ReleaseAsset) {
-	var archive *model.ReleaseAsset
-	var signature *model.ReleaseAsset
-	for index := range assets {
-		name := strings.ToLower(assets[index].FileName)
-		switch {
-		case strings.HasSuffix(name, ".nsis.zip"):
-			archive = &assets[index]
-		case strings.HasSuffix(name, ".nsis.zip.sig"):
-			signature = &assets[index]
+func selectTauriAssets(assets []model.ReleaseAsset, architecture string) (*model.ReleaseAsset, *model.ReleaseAsset) {
+	if architecture != updateArchitectureX64 && architecture != updateArchitectureARM64 {
+		return nil, nil
+	}
+	architectures := []string{architecture}
+	if architecture == updateArchitectureX64 {
+		architectures = append(architectures, "")
+	}
+	for _, candidate := range architectures {
+		var archive *model.ReleaseAsset
+		var signature *model.ReleaseAsset
+		for index := range assets {
+			asset := &assets[index]
+			if assetArchitecture("windows", asset.FileName) != candidate {
+				continue
+			}
+			name := strings.ToLower(asset.FileName)
+			switch {
+			case strings.HasSuffix(name, ".nsis.zip"):
+				if archive != nil {
+					return nil, nil
+				}
+				archive = asset
+			case strings.HasSuffix(name, ".nsis.zip.sig"):
+				if signature != nil {
+					return nil, nil
+				}
+				signature = asset
+			}
+		}
+		// Never mix an incomplete explicit pair with historical unnamed assets.
+		if archive != nil || signature != nil {
+			return archive, signature
 		}
 	}
-	return archive, signature
+	return nil, nil
 }
 
 func cachedAssetExists(filePath string) (bool, error) {
