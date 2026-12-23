@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	defaultUpdateGitHubRepos = "CoLinkDev:colink-android:android,CoLinkDev:colink-desktop:windows,CoLinkDev:colink-desktop:linux"
+	defaultUpdateGitHubRepos = "CoLinkDev:colink-android:android,CoLinkDev:colink-desktop:windows,CoLinkDev:colink-desktop:linux,CoLinkDev:colink-desktop:macos"
 	defaultNoProxy           = "localhost,127.0.0.1"
 )
 

@@ -85,6 +85,8 @@ func TestFilterReleaseAssets(t *testing.T) {
 		{Name: "CoLink_1.2.7_x64-setup.nsis.zip.sig"},
 		{Name: "CoLink_1.2.7_amd64.deb"},
 		{Name: "CoLink_1.2.7_amd64.AppImage"},
+		{Name: "CoLink.Desktop_1.2.7_aarch64.dmg"},
+		{Name: "CoLink.Desktop_1.2.7_x64.dmg"},
 		{Name: "app-release.apk"},
 	}
 
@@ -95,6 +97,7 @@ func TestFilterReleaseAssets(t *testing.T) {
 		{platform: "android", count: 1},
 		{platform: "windows", count: 4},
 		{platform: "linux", count: 2},
+		{platform: "macos", count: 2},
 	}
 
 	for _, test := range tests {
@@ -349,6 +352,8 @@ func TestNormalizeUpdateArchitecture(t *testing.T) {
 		{platform: "linux", input: "", want: updateArchitectureX64},
 		{platform: "linux", input: "x86_64", want: updateArchitectureX64},
 		{platform: "linux", input: "arm64", want: updateArchitectureARM64},
+		{platform: "macos", input: "x64", want: updateArchitectureX64},
+		{platform: "macos", input: "arm64", want: updateArchitectureARM64},
 		{platform: "android", input: "arm64-v8a", want: updateArchitectureARM64V8A},
 		{platform: "android", input: "x86", want: updateArchitectureAndroidX86},
 	}
@@ -384,6 +389,8 @@ func TestSelectUpdateAsset(t *testing.T) {
 		{FileName: "CoLink_1.2.7_arm64-setup.exe"},
 		{FileName: "CoLink_1.2.7_amd64.deb"},
 		{FileName: "CoLink_1.2.7_arm64.AppImage"},
+		{FileName: "CoLink.Desktop_1.2.7_aarch64.dmg"},
+		{FileName: "CoLink.Desktop_1.2.7_x64.dmg"},
 		{FileName: "colink-arm64-v8a-release.apk"},
 		{FileName: "colink-armeabi-v7a-release.apk"},
 		{FileName: "colink-universal-release.apk"},
@@ -400,6 +407,8 @@ func TestSelectUpdateAsset(t *testing.T) {
 		{name: "windows arm64 installer", platform: "windows", architecture: updateArchitectureARM64, want: "CoLink_1.2.7_arm64-setup.exe"},
 		{name: "linux historical amd64", platform: "linux", architecture: updateArchitectureX64, want: "CoLink_1.2.7_amd64.deb"},
 		{name: "linux arm64 fallback", platform: "linux", architecture: updateArchitectureARM64, want: "CoLink_1.2.7_arm64.AppImage"},
+		{name: "macos arm64 disk image", platform: "macos", architecture: updateArchitectureARM64, want: "CoLink.Desktop_1.2.7_aarch64.dmg"},
+		{name: "macos x64 disk image", platform: "macos", architecture: updateArchitectureX64, want: "CoLink.Desktop_1.2.7_x64.dmg"},
 		{name: "android split", platform: "android", architecture: updateArchitectureARM64V8A, want: "colink-arm64-v8a-release.apk"},
 		{name: "android universal fallback", platform: "android", architecture: updateArchitectureAndroidX8664, want: "colink-universal-release.apk"},
 	}

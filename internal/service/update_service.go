@@ -41,6 +41,7 @@ var updatePlatforms = map[string]struct{}{
 	"android": {},
 	"windows": {},
 	"linux":   {},
+	"macos":   {},
 }
 
 var updateArchitectureAliases = map[string]map[string]string{
@@ -52,6 +53,13 @@ var updateArchitectureAliases = map[string]map[string]string{
 		"aarch64": updateArchitectureARM64,
 	},
 	"linux": {
+		"x64":     updateArchitectureX64,
+		"x86_64":  updateArchitectureX64,
+		"amd64":   updateArchitectureX64,
+		"arm64":   updateArchitectureARM64,
+		"aarch64": updateArchitectureARM64,
+	},
+	"macos": {
 		"x64":     updateArchitectureX64,
 		"x86_64":  updateArchitectureX64,
 		"amd64":   updateArchitectureX64,
@@ -80,6 +88,13 @@ var updateArchitectureTokens = map[string][]updateArchitectureToken{
 		{alias: "arm64", architecture: updateArchitectureARM64},
 	},
 	"linux": {
+		{alias: "x86_64", architecture: updateArchitectureX64},
+		{alias: "amd64", architecture: updateArchitectureX64},
+		{alias: "x64", architecture: updateArchitectureX64},
+		{alias: "aarch64", architecture: updateArchitectureARM64},
+		{alias: "arm64", architecture: updateArchitectureARM64},
+	},
+	"macos": {
 		{alias: "x86_64", architecture: updateArchitectureX64},
 		{alias: "amd64", architecture: updateArchitectureX64},
 		{alias: "x64", architecture: updateArchitectureX64},
@@ -413,6 +428,8 @@ func matchesPlatformAsset(platform, name string) bool {
 			strings.HasSuffix(strings.ToLower(name), ".nsis.zip.sig")
 	case "linux":
 		return extension == ".deb" || extension == ".appimage"
+	case "macos":
+		return extension == ".dmg"
 	default:
 		return false
 	}
@@ -775,6 +792,10 @@ func updateAssetPriority(platform, name string) int {
 			return 0
 		case strings.HasSuffix(lowerName, ".appimage"):
 			return 1
+		}
+	case "macos":
+		if strings.HasSuffix(lowerName, ".dmg") {
+			return 0
 		}
 	}
 	return -1
