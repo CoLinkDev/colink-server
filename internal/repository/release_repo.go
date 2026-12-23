@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"colink-server/internal/model"
 )
@@ -21,12 +22,31 @@ func (r *ReleaseRepository) FindLatestByPlatform(platform string) (*model.AppRel
 	var release model.AppRelease
 	if err := r.db.
 		Where("platform = ?", platform).
+		// Releases stored only for their notes have no assets and are never offered as updates.
+		Where("EXISTS (SELECT 1 FROM release_assets WHERE release_assets.release_id = app_releases.id)").
 		Order("published_at desc, created_at desc").
 		First(&release).Error; err != nil {
 		return nil, err
 	}
 
 	return &release, nil
+}
+
+// FindByPlatform returns every stored release of a platform, including notes-only releases.
+func (r *ReleaseRepository) FindByPlatform(platform string) ([]model.AppRelease, error) {
+	var releases []model.AppRelease
+	if err := r.db.
+		Where("platform = ?", platform).
+		Find(&releases).Error; err != nil {
+		return nil, err
+	}
+
+	return releases, nil
+}
+
+// CreateNotesOnly stores a release without assets and leaves an existing release untouched.
+func (r *ReleaseRepository) CreateNotesOnly(release *model.AppRelease) error {
+	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(release).Error
 }
 
 func (r *ReleaseRepository) FindByPlatformAndVersion(platform, version string) (*model.AppRelease, error) {
