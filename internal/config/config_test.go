@@ -14,6 +14,7 @@ func TestLoadUpdateGitHubRepos(t *testing.T) {
 		{Owner: "CoLinkDev", Repo: "colink-android", Platform: "android"},
 		{Owner: "CoLinkDev", Repo: "colink-desktop", Platform: "windows"},
 		{Owner: "CoLinkDev", Repo: "colink-desktop", Platform: "linux"},
+		{Owner: "CoLinkDev", Repo: "colink-desktop", Platform: "macos"},
 	}
 
 	tests := []struct {
